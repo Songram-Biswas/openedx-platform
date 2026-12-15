@@ -169,10 +169,13 @@ class ContentStoreContractTestMixin:
 
     def test_save_replaces(self):
         content = self.save("photo.png", b"version 1", locked=True)
-        self.store.save(StaticContent(content.location, "New name.png", "image/png", b"version 2"))
+        # Change the contents and the `name`, which doesn't change the key.
+        # (this `name` is `displayname` in Mongo and `draft.title` in the new store)
+        self.store.save(StaticContent(content.location, "New display name.png", "image/png", b"version 2"))
         found = self.store.find(content.location)
         assert found.data == b"version 2"
-        assert found.name == "New name.png"
+        assert found.location == content.location
+        assert found.name == "New display name.png"
         assert found.locked is False
         assert found.content_digest == md5(b"version 2")
         assert self.store.get_all_content_for_course(COURSE_KEY)[1] == 1

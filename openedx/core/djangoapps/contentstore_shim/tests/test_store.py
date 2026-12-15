@@ -100,10 +100,16 @@ class VersionedContentStoreShimTest(TestCase):
         """
         A restored asset keeps its original path, even if it's saved again
         without an import_path.
+
+        This isn't necessarily desirable (MongoContentStore would clear the
+        import_path), but it's unavoidable: an Asset's path can't be changed,
+        and a deleted Asset's legacy_flat_path can't be reused by a new Asset.
         """
         content = self.save("photo.png", import_path="images/photo.png")
         self.store.delete(content.location)
-        self.store.save(StaticContent(content.location, "photo.png", "image/png", b"new data"))
+        # Uploading this to the "Files" page results in the same AssetKey:
+        new_content = self.save("images_photo.png", b"new data")
+        assert new_content.location == content.location
         assert self.store.find(content.location).import_path == "images/photo.png"
 
     @ddt.data(
