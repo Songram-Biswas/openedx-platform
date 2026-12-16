@@ -128,8 +128,9 @@ class VersionedContentStoreShim(ContentStore):
       filter param.
     * Filtering by ``displayname`` is not exact, because it uses the collation of
       the ``title`` column. On MySQL, that ignores case, accents, and Unicode
-      normalization, so ``Photo.png`` also matches ``photo.png``. See the
-      warning below.
+      normalization, so ``Photo.png`` also matches ``photo.png``. So don't use
+      it to check whether uploading a file would replace an existing one. Use
+      the ``AssetKey`` instead, like the ``file_upload_checks`` REST API does.
     * The ``import_path`` of an asset is its ``path``, or ``None`` if that's the
       same as the ``AssetKey`` name. So an ``import_path`` that can't be used as
       the ``path`` (see above) is not kept. For example, a path that is not
@@ -148,40 +149,6 @@ class VersionedContentStoreShim(ContentStore):
       same ``displayname``, one overwrites the other. In both stores, the
       ``displayname`` itself is preserved by the policy file
       (``policies/assets.json``).
-
-    .. warning::
-        Because ``displayname`` filters are not exact, the Authoring MFE's
-        "Files" page can overwrite a file without asking for confirmation.
-
-        Before uploading N files, the MFE requests the assets with those names
-        (``?display_name=...&page_size=N``), and only asks for confirmation if
-        the ``displayname`` of a returned asset is exactly the same as the name
-        of a new file. If ``Photo.png`` and ``photo.png`` both exist, and the
-        user uploads ``photo.png``, the only result may be ``Photo.png``. Then
-        the MFE finds no conflict, and the upload replaces ``photo.png``. (The
-        old version is still in the asset's history.)
-
-        The same happens if the user's file has a name that isn't NFC-normalized,
-        like ``"cafe\\u0301.txt"``: the upload view normalizes the name before
-        saving it, so it's never exactly the same as the ``displayname``. Only
-        option 2 below fixes this case (or the MFE could normalize the names).
-
-        Options for fixing this:
-
-        1. In the MFE, don't limit the results to the number of files (and load
-           all the pages, if there's more than one). It already ignores any
-           results that aren't an exact match. This is the simplest fix, and it
-           works with both stores.
-        2. Check for conflicts using the ``AssetKey`` instead of the
-           ``displayname``, since that's what determines which file is replaced.
-           This also fixes a problem that both stores have: uploading
-           ``My_Photo.png`` replaces ``My Photo.png`` without confirmation. The
-           MFE doesn't know what ``AssetKey`` a new file will get, so this needs
-           a change to the REST API too.
-        3. In the shim, use a case-sensitive collation to compare the
-           ``displayname``, so that it matches exactly like MongoDB does.
-
-        We plan to fix this using option 2.
     """
 
     # Methods that act on a single asset
