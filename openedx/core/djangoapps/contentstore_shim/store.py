@@ -324,13 +324,16 @@ class VersionedContentStoreShim(ContentStore):
         dimensions: tuple[int, int] | None = None,
     ) -> tuple[StaticContent | None, AssetKey]:
         """
-        Thumbnails are not supported, so this never creates a thumbnail.
+        Thumbnails are not yet supported, so this does not create a thumbnail.
 
         It still returns a location, as callers may use it without checking
         whether a thumbnail was created. For an image, it's the location of the
         image itself, e.g. so that ``create_course_image_thumbnail()`` returns
         the URL of the full image instead of one that doesn't exist. For other
-        files, it's the location that a thumbnail would have.
+        files, which never have thumbnails, it's the same placeholder location
+        that ``ContentStore.generate_thumbnail()`` returns: a
+        ``thumbnail``-type ``AssetKey`` derived from the filename, at which
+        nothing is stored.
         """
         if content.content_type is not None and content.content_type.split("/")[0] == "image":
             return None, content.location
@@ -392,7 +395,7 @@ class VersionedContentStoreShim(ContentStore):
         return assets, count
 
     def get_all_content_thumbnails_for_course(self, course_key: CourseKey) -> list[ContentStoreAsset]:
-        return []  # Thumbnails are not supported.
+        return []  # Thumbnails are not yet supported.
 
     def export_all_for_course(self, course_key: CourseKey, output_directory: str, assets_policy_file: str) -> None:
         policy: dict[str, dict[str, Any]] = {}
