@@ -22,7 +22,7 @@ from django.db.transaction import atomic
 from opaque_keys.edx.keys import AssetKey, CourseKey
 from openedx_content import api as content_api
 from openedx_content.api import AssetPermissions
-from openedx_content.models_api import Asset, AssetVersion, Draft, LearningPackage, Media, MediaType
+from openedx_content.models_api import Asset, AssetVersion, LearningPackage, Media, MediaType
 
 from xmodule.contentstore.content import ContentStore, ContentStoreAsset, StaticContent, StaticContentStream
 from xmodule.exceptions import NotFoundError
@@ -212,7 +212,7 @@ class VersionedContentStoreShim(ContentStore):
                 content_api.create_next_asset_version(
                     asset, media=media, title=content.name, created=now, created_by=user_id
                 )
-            self._publish(learning_package_id, [asset.id], published_at=now, published_by=user_id)
+            content_api.publish_entities(learning_package_id, [asset.id], published_at=now, published_by=user_id)
             _save_md5(media.hash_digest, hashlib.md5(data, usedforsecurity=False).hexdigest())
 
         return content
@@ -304,7 +304,9 @@ class VersionedContentStoreShim(ContentStore):
                 content_api.create_next_asset_version(
                     asset, media=None, title=attr_dict["displayname"], created=now, created_by=user_id
                 )
-                self._publish(asset.learning_package_id, [asset.id], published_at=now, published_by=user_id)
+                content_api.publish_entities(
+                    asset.learning_package_id, [asset.id], published_at=now, published_by=user_id
+                )
 
     def export(self, location: AssetKey, output_directory: str) -> None:  # output_directory e.g. "/tmp/abc/static"
         asset, version = self._get_published_asset(location)
@@ -583,25 +585,6 @@ class VersionedContentStoreShim(ContentStore):
             return AssetPermissions.STAFF
         return AssetPermissions.ENROLLED if locked else AssetPermissions.PUBLIC
 
-    @staticmethod
-    def _publish(
-        learning_package_id: LearningPackage.ID,
-        asset_ids: Iterable[Asset.ID],
-        *,
-        published_at: datetime | None = None,
-        published_by: int | None = None,
-    ) -> None:
-        """Publish the current drafts of the given assets."""
-        # We can't use get_all_drafts() here, because it excludes soft-deleted drafts (Drafts with a NULL version),
-        # so deletions would never be published. TODO: switch to content_api.publish_entities() once it's available:
-        # https://github.com/openedx/openedx-core/pull/947
-        content_api.publish_from_drafts(
-            learning_package_id,
-            Draft.objects.filter(entity_id__in=list(asset_ids)),
-            published_at=published_at,
-            published_by=published_by,
-        )
-
     def _delete_assets(self, learning_package_id: LearningPackage.ID, assets: Iterable[Asset]) -> int:
         """
         Soft-delete the given assets and publish the deletions.
@@ -620,7 +603,7 @@ class VersionedContentStoreShim(ContentStore):
             with content_api.bulk_draft_changes_for(learning_package_id, changed_by=user_id, changed_at=now):
                 for asset_id in asset_ids:
                     content_api.soft_delete_draft(asset_id, deleted_by=user_id)
-            self._publish(learning_package_id, asset_ids, published_at=now, published_by=user_id)
+            content_api.publish_entities(learning_package_id, asset_ids, published_at=now, published_by=user_id)
         return len(asset_ids)
 
     @staticmethod
@@ -631,28 +614,33 @@ class VersionedContentStoreShim(ContentStore):
         and can filter/sort on.
         """
         media_type = f"{_PUBLISHED_MEDIA}__media_type"
-        return content_api.get_assets(learning_package_id, published=True).filter(
-            legacy_flat_path__isnull=False,
-        ).annotate(
-            shim_displayname=F(f"{_PUBLISHED_VERSION}__title"),
-            shim_upload_date=F(f"{_PUBLISHED_VERSION}__created"),
-            shim_length=F(f"{_PUBLISHED_MEDIA}__size"),
-            # Same as str(MediaType)
-            shim_content_type=Concat(
-                f"{media_type}__type",
-                Value("/"),
-                f"{media_type}__sub_type",
-                Case(
-                    When(**{f"{media_type}__suffix": ""}, then=Value("")),
-                    default=Concat(Value("+"), f"{media_type}__suffix", output_field=CharField()),
+        return (
+            content_api
+            .get_assets(learning_package_id, published=True)
+            .filter(
+                legacy_flat_path__isnull=False,
+            )
+            .annotate(
+                shim_displayname=F(f"{_PUBLISHED_VERSION}__title"),
+                shim_upload_date=F(f"{_PUBLISHED_VERSION}__created"),
+                shim_length=F(f"{_PUBLISHED_MEDIA}__size"),
+                # Same as str(MediaType)
+                shim_content_type=Concat(
+                    f"{media_type}__type",
+                    Value("/"),
+                    f"{media_type}__sub_type",
+                    Case(
+                        When(**{f"{media_type}__suffix": ""}, then=Value("")),
+                        default=Concat(Value("+"), f"{media_type}__suffix", output_field=CharField()),
+                    ),
+                    output_field=CharField(),
                 ),
-                output_field=CharField(),
-            ),
-            shim_locked=Case(
-                When(permissions=AssetPermissions.ENROLLED, then=Value(True)),
-                default=Value(False),
-                output_field=BooleanField(),
-            ),
+                shim_locked=Case(
+                    When(permissions=AssetPermissions.ENROLLED, then=Value(True)),
+                    default=Value(False),
+                    output_field=BooleanField(),
+                ),
+            )
         )
 
 
